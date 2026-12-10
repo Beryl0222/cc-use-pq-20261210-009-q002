@@ -18,7 +18,7 @@ export type NormalizedDomainToken =
   | { readonly kind: 'redact_close'; readonly startByteOffset: number; readonly endByteOffset: number }
   | { readonly kind: 'stamp_open'; readonly record: ReviewStampRecord; readonly selfClosing: boolean; readonly startByteOffset: number; readonly endByteOffset: number }
   | { readonly kind: 'stamp_close'; readonly startByteOffset: number; readonly endByteOffset: number }
-  | { readonly kind: 'tool_payload'; readonly payload: NormalizedToolPayload; readonly startByteOffset: number; readonly endByteOffset: number }
+  | { readonly kind: 'tool_payload'; readonly payload: NormalizedToolPayload; readonly startByteOffset: number; readonly endByteOffset: number; readonly channelId?: string }
   | { readonly kind: 'sync'; readonly discardedByteLength: number; readonly reason: 'explicit_barrier' | 'fault_recovery'; readonly startByteOffset: number; readonly endByteOffset: number };
 
 export interface NormalizationOutcome {
@@ -32,7 +32,12 @@ const VALID_PHASES = new Set<SegmentPhase>(['warmup', 'qa', 'wrapup']);
 const VALID_REDACT_KINDS = new Set<RedactionKind>(['phone', 'id_no', 'address', 'case_ref', 'custom']);
 
 export class ContractNormalizer {
-  public normalize(token: RawLexerToken, activeCueMode?: CueVisibilityMode, activeCueId?: string): NormalizationOutcome {
+  public normalize(
+    token: RawLexerToken,
+    activeCueMode?: CueVisibilityMode,
+    activeCueId?: string,
+    sourceChannel?: string,
+  ): NormalizationOutcome {
     if (token.kind === 'text') {
       return { domainTokens: [{ kind: 'narrative', text: token.text, isVerbatimRaw: token.isVerbatimRaw, startByteOffset: token.startByteOffset, endByteOffset: token.endByteOffset }], diagnostics: [] };
     }
@@ -41,7 +46,7 @@ export class ContractNormalizer {
     }
     if (token.kind === 'close_tag') return this.normalizeCloseTag(token, activeCueId);
     if (token.kind === 'open_tag') return this.normalizeOpenTag(token, activeCueId);
-    return this.normalizeToolEvent(token, activeCueMode, activeCueId);
+    return this.normalizeToolEvent(token, activeCueMode, activeCueId, sourceChannel);
   }
 
   private normalizeCloseTag(token: Extract<RawLexerToken, { kind: 'close_tag' }>, activeCueId?: string): NormalizationOutcome {
@@ -118,7 +123,7 @@ export class ContractNormalizer {
     return { domainTokens: [], diagnostics: [this.diag('CONTRACT_UNKNOWN_TAG', 'error', startByteOffset, endByteOffset, `未知场控标签 "<${tagName}>"`, activeCueId)] };
   }
 
-  private normalizeToolEvent(token: Extract<RawLexerToken, { kind: 'tool_event' }>, activeCueMode?: CueVisibilityMode, activeCueId?: string): NormalizationOutcome {
+  private normalizeToolEvent(token: Extract<RawLexerToken, { kind: 'tool_event' }>, activeCueMode?: CueVisibilityMode, activeCueId?: string, sourceChannel?: string): NormalizationOutcome {
     const { attributes, jsonOk, jsonValue, startByteOffset, endByteOffset } = token;
     if (!jsonOk) return { domainTokens: [], diagnostics: [] };
     if (typeof jsonValue !== 'object' || jsonValue === null || Array.isArray(jsonValue)) {
@@ -136,14 +141,18 @@ export class ContractNormalizer {
     const eventId = attributes.id ?? attributes.event_id ?? `${toolName || 'evt'}-${startByteOffset}`;
     const cueId = attributes.cue ?? attributes.cue_id ?? activeCueId;
 
-    if (toolName === 'policy_card') return this.normalizePolicyCard(obj, schemaVersion, eventId, cueId, activeCueMode, startByteOffset, endByteOffset);
-    if (toolName === 'handoff_ticket') return this.normalizeHandoffTicket(obj, schemaVersion, eventId, cueId, activeCueMode, startByteOffset, endByteOffset);
-    if (toolName === 'followup_plan') return this.normalizeFollowupPlan(obj, schemaVersion, eventId, cueId, startByteOffset, endByteOffset);
+    if (toolName === 'policy_card') return this.normalizePolicyCard(obj, schemaVersion, eventId, cueId, activeCueMode, startByteOffset, endByteOffset, sourceChannel);
+    if (toolName === 'handoff_ticket') return this.normalizeHandoffTicket(obj, schemaVersion, eventId, cueId, activeCueMode, startByteOffset, endByteOffset, sourceChannel);
+    if (toolName === 'followup_plan') return this.normalizeFollowupPlan(obj, schemaVersion, eventId, cueId, startByteOffset, endByteOffset, sourceChannel);
 
     return { domainTokens: [], diagnostics: [this.diag('CONTRACT_INVALID_TOOL_PAYLOAD', 'error', startByteOffset, endByteOffset, `不支持的工具事件类型 name="${toolName}"`, activeCueId)] };
   }
 
-  private normalizePolicyCard(obj: Readonly<Record<string, JsonValue>>, schemaVersion: SchemaVersion, eventId: string, cueId: string | undefined, activeCueMode: CueVisibilityMode | undefined, startByte: number, endByte: number): NormalizationOutcome {
+  private toolDomain(payload: NormalizedToolPayload, startByte: number, endByte: number, sourceChannel?: string): NormalizedDomainToken {
+    return { kind: 'tool_payload', payload, startByteOffset: startByte, endByteOffset: endByte, ...(sourceChannel ? { channelId: sourceChannel } : {}) };
+  }
+
+  private normalizePolicyCard(obj: Readonly<Record<string, JsonValue>>, schemaVersion: SchemaVersion, eventId: string, cueId: string | undefined, activeCueMode: CueVisibilityMode | undefined, startByte: number, endByte: number, sourceChannel?: string): NormalizationOutcome {
     if (activeCueMode !== 'private_referral' && ('residentPhone' in obj || 'resident_phone' in obj || 'privateCaseToken' in obj || 'private_case_token' in obj)) {
       return { domainTokens: [], diagnostics: [this.diag('CONTRACT_PUBLIC_REFERRAL_LEAK', 'error', startByte, endByte, '公开口径 policy_card 不得夹带个人私密联系或个案令牌字段', cueId)] };
     }
@@ -162,10 +171,10 @@ export class ContractNormalizer {
       ...(cueId ? { cueId } : {}),
       ...(cautionNote ? { cautionNote } : {}),
     };
-    return { domainTokens: [{ kind: 'tool_payload', payload, startByteOffset: startByte, endByteOffset: endByte }], diagnostics: [] };
+    return { domainTokens: [this.toolDomain(payload, startByte, endByte, sourceChannel)], diagnostics: [] };
   }
 
-  private normalizeHandoffTicket(obj: Readonly<Record<string, JsonValue>>, schemaVersion: SchemaVersion, eventId: string, cueId: string | undefined, activeCueMode: CueVisibilityMode | undefined, startByte: number, endByte: number): NormalizationOutcome {
+  private normalizeHandoffTicket(obj: Readonly<Record<string, JsonValue>>, schemaVersion: SchemaVersion, eventId: string, cueId: string | undefined, activeCueMode: CueVisibilityMode | undefined, startByte: number, endByte: number, sourceChannel?: string): NormalizationOutcome {
     const ticketId = this.asString(obj.ticketId ?? obj.ticket_no);
     const targetDepartment = this.asString(obj.targetDepartment ?? obj.target_dept);
     const issueSummary = this.asString(obj.issueSummary ?? obj.question_digest);
@@ -187,10 +196,10 @@ export class ContractNormalizer {
       kind: 'handoff_ticket', schemaVersion, eventId, ticketId, targetDepartment, issueSummary, slaHours, contactChannel, requiresMaterialCheck,
       ...(cueId ? { cueId } : {}),
     };
-    return { domainTokens: [{ kind: 'tool_payload', payload, startByteOffset: startByte, endByteOffset: endByte }], diagnostics: [] };
+    return { domainTokens: [this.toolDomain(payload, startByte, endByte, sourceChannel)], diagnostics: [] };
   }
 
-  private normalizeFollowupPlan(obj: Readonly<Record<string, JsonValue>>, schemaVersion: SchemaVersion, eventId: string, cueId: string | undefined, startByte: number, endByte: number): NormalizationOutcome {
+  private normalizeFollowupPlan(obj: Readonly<Record<string, JsonValue>>, schemaVersion: SchemaVersion, eventId: string, cueId: string | undefined, startByte: number, endByte: number, sourceChannel?: string): NormalizationOutcome {
     const planId = this.asString(obj.planId ?? obj.plan_id);
     const ticketId = this.asString(obj.ticketId ?? obj.ref_ticket);
     const checklist = this.asStringArray(obj.checklist ?? obj.steps);
@@ -205,7 +214,7 @@ export class ContractNormalizer {
       kind: 'followup_plan', schemaVersion, eventId, planId, ticketId, checklist, deadlineHours, ownerDepartment,
       ...(cueId ? { cueId } : {}),
     };
-    return { domainTokens: [{ kind: 'tool_payload', payload, startByteOffset: startByte, endByteOffset: endByte }], diagnostics: [] };
+    return { domainTokens: [this.toolDomain(payload, startByte, endByte, sourceChannel)], diagnostics: [] };
   }
 
   private resolveSchema(rawSchema: string | undefined, legacyHint: boolean): SchemaVersion | null {

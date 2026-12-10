@@ -13,6 +13,7 @@ interface ParsedCliArgs {
   readonly subcommand: string;
   readonly targetFile: string;
   readonly maxPendingBytes: number;
+  readonly maxChannelPendingBytes: number;
   readonly maxJsonDepth: number;
   readonly splitAt: number;
 }
@@ -21,6 +22,7 @@ function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   const subcommand = argv[0] ?? '';
   const targetFile = argv[1] ?? '';
   let maxPendingBytes = DEFAULT_PROCESSOR_CONFIG.maxPendingBytes;
+  let maxChannelPendingBytes = DEFAULT_PROCESSOR_CONFIG.maxChannelPendingBytes ?? 8192;
   let maxJsonDepth = DEFAULT_PROCESSOR_CONFIG.maxJsonDepth;
   let splitAt = -1;
 
@@ -28,6 +30,9 @@ function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     const arg = argv[i];
     if (arg === '--max-pending' && argv[i + 1]) {
       maxPendingBytes = Number.parseInt(argv[i + 1]!, 10);
+      i += 1;
+    } else if (arg === '--channel-pending' && argv[i + 1]) {
+      maxChannelPendingBytes = Number.parseInt(argv[i + 1]!, 10);
       i += 1;
     } else if (arg === '--max-depth' && argv[i + 1]) {
       maxJsonDepth = Number.parseInt(argv[i + 1]!, 10);
@@ -42,10 +47,10 @@ function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
 
   if (!subcommand || !targetFile) {
     throw new Error(
-      '用法: stagecue-cli <parse|verify-splits|checkpoint-replay> <文件路径> [--max-pending N] [--max-depth N] [--split-at N]',
+      '用法: stagecue-cli <parse|verify-splits|checkpoint-replay> <文件路径> [--max-pending N] [--channel-pending N] [--max-depth N] [--split-at N]',
     );
   }
-  return { subcommand, targetFile, maxPendingBytes, maxJsonDepth, splitAt };
+  return { subcommand, targetFile, maxPendingBytes, maxChannelPendingBytes, maxJsonDepth, splitAt };
 }
 
 export function executeCli(
@@ -71,6 +76,7 @@ export function executeCli(
 
   const config = {
     maxPendingBytes: args.maxPendingBytes,
+    maxChannelPendingBytes: args.maxChannelPendingBytes,
     maxJsonDepth: args.maxJsonDepth,
     strictEntityCheck: true,
   };

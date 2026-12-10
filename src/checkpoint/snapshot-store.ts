@@ -41,9 +41,11 @@ export class CheckpointSnapshotStore {
     lexer: HybridTagLexer,
     jsonMachine: IncrementalJsonMachine,
     timeline: TimelineSessionEngine,
+    fragmentState: Record<string, unknown> = {},
+    resumeByteOffsetOverride?: number,
   ): ProcessorCheckpointEnvelope {
     const utf8State = utf8Cursor.exportSnapshot();
-    const resumeByteOffset = utf8State.nextByteOffset + utf8State.pendingBytes.length;
+    const resumeByteOffset = resumeByteOffsetOverride ?? (utf8State.nextByteOffset + utf8State.pendingBytes.length);
     const unsignedBody: Omit<ProcessorCheckpointEnvelope, 'checksum'> = {
       schemaVersion: 1,
       resumeByteOffset,
@@ -52,6 +54,7 @@ export class CheckpointSnapshotStore {
       lexerState: lexer.exportSnapshot(),
       jsonState: jsonMachine.exportSnapshot(),
       timelineState: timeline.exportSnapshot(),
+      fragmentState,
     };
     return { ...unsignedBody, checksum: computeEnvelopeChecksum(unsignedBody) };
   }
@@ -77,6 +80,7 @@ export class CheckpointSnapshotStore {
     if (
       typeof candidate.resumeByteOffset !== 'number' || !Number.isInteger(candidate.resumeByteOffset) || candidate.resumeByteOffset < 0 ||
       !candidate.config || !candidate.utf8State || !candidate.lexerState || !candidate.jsonState || !candidate.timelineState ||
+      !candidate.fragmentState || typeof candidate.fragmentState !== 'object' ||
       typeof candidate.checksum !== 'string'
     ) {
       throw new CheckpointIntegrityError('INVALID_FORMAT', '快照缺少必要的跨层状态字段或校验值');
@@ -90,6 +94,7 @@ export class CheckpointSnapshotStore {
       lexerState: candidate.lexerState,
       jsonState: candidate.jsonState,
       timelineState: candidate.timelineState,
+      fragmentState: candidate.fragmentState,
     };
     if (computeEnvelopeChecksum(unsignedBody) !== candidate.checksum) {
       throw new CheckpointIntegrityError('CHECKSUM_MISMATCH', '快照 SHA-256 完整性摘要不匹配，状态可能已被篡改');

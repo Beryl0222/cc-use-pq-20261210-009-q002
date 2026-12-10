@@ -169,7 +169,10 @@ export class TimelineSessionEngine {
           const ownerLedger = ownerCueId ? this.cueLedger.get(ownerCueId) : undefined;
           if (ownerLedger) ownerLedger.followupPlanIds.push(token.payload.planId);
         }
-        events.push(this.emitEvent({ type: 'tool_data', ...(targetCueId ? { activeCueId: targetCueId } : {}), tool: token.payload }, token.startByteOffset, token.endByteOffset, targetCueId));
+        events.push(this.emitEvent(
+          { type: 'tool_data', ...(targetCueId ? { activeCueId: targetCueId } : {}), ...(token.channelId ? { channelId: token.channelId } : {}), tool: token.payload },
+          token.startByteOffset, token.endByteOffset, targetCueId, token.channelId,
+        ));
         break;
       }
       case 'stamp_open': {
@@ -288,12 +291,16 @@ export class TimelineSessionEngine {
     events.push(this.emitEvent({ type: 'cue_closed', cueId: frame.header.cueId, publicCharCount: frame.publicCharCount, redactedSpanCount: frame.redactedSpanCount, attachedTicketIds }, startByteOffset, endByteOffset, frame.header.cueId));
   }
 
-  private emitEvent(payload: StreamEventPayload, startByteOffset: number, endByteOffset: number, cueId: string | undefined): StageCueEvent {
+  private emitEvent(payload: StreamEventPayload, startByteOffset: number, endByteOffset: number, cueId: string | undefined, channelId?: string): StageCueEvent {
     const eventSeq = this.nextEventSeq;
     this.nextEventSeq += 1;
     this.rollingHash = updateFnv1a(this.rollingHash, JSON.stringify({ eventSeq, startByteOffset, endByteOffset, payload }));
     const stateDigest = this.currentStateDigest;
-    this.replayIndex.push({ eventSeq, eventType: payload.type, ...(cueId ? { cueId } : {}), startByteOffset, endByteOffset, stateDigest });
+    this.replayIndex.push({
+      eventSeq, eventType: payload.type,
+      ...(cueId ? { cueId } : {}), ...(channelId ? { channelId } : {}),
+      startByteOffset, endByteOffset, stateDigest,
+    });
     return { eventSeq, startByteOffset, endByteOffset, payload, stateDigest };
   }
 

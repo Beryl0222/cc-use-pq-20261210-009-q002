@@ -149,6 +149,19 @@ function compareSummaries(baseline: SessionSummary, candidate: SessionSummary): 
     : `会话摘要或回放索引不一致（基线=${baseline.finalStateDigest}，当前=${candidate.finalStateDigest}）`;
 }
 
+/**
+ * 触发后系统已执行确定性恢复/隔离的预算类诊断：
+ * - BUFFER_LIMIT_EXCEEDED：前台主轴自身越线后的全流同步恢复；
+ * - FRAG_GLOBAL_PENDING_EVICTION：全局配额竞争熔断最大后台通道；
+ * - FRAG_CHANNEL_PENDING_LIMIT：单通道待定配额隔离。
+ * 出现这些诊断时，峰值允许记录越线瞬间的高水位（与既有 BUFFER_LIMIT_EXCEEDED 语义一致）。
+ */
+const BUDGET_HANDLING_CODES = new Set<string>([
+  'BUFFER_LIMIT_EXCEEDED',
+  'FRAG_GLOBAL_PENDING_EVICTION',
+  'FRAG_CHANNEL_PENDING_LIMIT',
+]);
+
 export class SplitEquivalenceVerifier {
   public verifyAllSchedules(input: Uint8Array, partialConfig?: Partial<StreamProcessorConfig>): SplitVerificationReport {
     const config: StreamProcessorConfig = { ...DEFAULT_PROCESSOR_CONFIG, ...partialConfig };
@@ -183,8 +196,8 @@ export class SplitEquivalenceVerifier {
     const eventDiff = compareArrays('事件', baseline.events, candidate.events);
     const diagDiff = compareArrays('诊断', baseline.diagnostics, candidate.diagnostics);
     const summaryDiff = compareSummaries(baseline.summary, candidate.summary);
-    const hasOverflowDiag = candidate.diagnostics.some((d) => d.code === 'BUFFER_LIMIT_EXCEEDED');
-    const withinPendingBudget = hasOverflowDiag || candidate.summary.peakPendingBytes <= maxPendingBytes;
+    const hasBudgetHandling = candidate.diagnostics.some((d) => BUDGET_HANDLING_CODES.has(d.code));
+    const withinPendingBudget = hasBudgetHandling || candidate.summary.peakPendingBytes <= maxPendingBytes;
     const budgetDiff = withinPendingBudget ? undefined : `峰值待定缓冲 ${candidate.summary.peakPendingBytes} 超过预算 ${maxPendingBytes}`;
     const firstMismatchReason = budgetDiff ?? eventDiff ?? diagDiff ?? summaryDiff;
     return {
@@ -195,14 +208,32 @@ export class SplitEquivalenceVerifier {
   }
 
   private selectInterestingCheckpointOffsets(input: Uint8Array): number[] {
-    const cuts: number[] = [];
+    const cuts = new Set<number>();
+    const add = (n: number): void => { if (Number.isInteger(n) && n > 0 && n < input.length) cuts.add(n); };
+
+    let sawContinuation = false;
+    let sawEqual = false;
+    let sawColon = false;
+    let sawUnicodeEscape = false;
+    let sawTagLt = false;
     for (let i = 1; i < input.length - 1; i += 1) {
       const b = input[i]!;
-      if (cuts.length === 0 && b >= 0x80 && b <= 0xbf) cuts.push(i);
-      else if (cuts.length === 1 && b === 0x3d) cuts.push(i);
-      else if (cuts.length === 2 && b === 0x3a) cuts.push(i + 1);
+      if (!sawContinuation && b >= 0x80 && b <= 0xbf) { add(i); sawContinuation = true; }
+      if (!sawEqual && b === 0x3d) { add(i); sawEqual = true; }
+      if (!sawColon && b === 0x3a) { add(i + 1); sawColon = true; }
+      if (!sawUnicodeEscape && b === 0x5c && input[i + 1] === 0x75 && i + 3 < input.length) {
+        add(i + 3); // 落在 \uXXXX 十六进制中途
+        sawUnicodeEscape = true;
+      }
+      if (!sawTagLt && b === 0x3c && i > 40) { add(i + 1); sawTagLt = true; } // 某个标签 '<' 之后
     }
-    if (input.length > 8) cuts.push(Math.floor(input.length / 3), Math.floor((input.length * 2) / 3));
-    return cuts;
+    if (input.length > 8) {
+      add(Math.floor(input.length / 4));
+      add(Math.floor(input.length / 3));
+      add(Math.floor((input.length * 2) / 3));
+      add(Math.floor((input.length * 3) / 4));
+    }
+    // 限制断点数量，避免多次快照编排的开销随样本线性放大
+    return Array.from(cuts).sort((a, b) => a - b).slice(0, 10);
   }
 }

@@ -8,7 +8,12 @@
   "scripts": {
     "build": "node ./node_modules/typescript/bin/tsc -p tsconfig.json",
     "test": "npm run build && node --test dist/tests/*.test.js",
-    "accept": "node dist/src/cli/stagecue-cli.js verify-splits fixtures/rehearsal-session.scstream --max-pending 4096"
+    "accept": "node dist/src/cli/stagecue-cli.js verify-splits fixtures/rehearsal-session.scstream --max-pending 4096",
+    "fixtures:frag": "node scripts/build-frag-fixtures.js",
+    "accept:frag": "npm run build && node dist/src/cli/stagecue-cli.js verify-splits fixtures/frag-collab.scstream --max-pending 4096 --channel-pending 4096",
+    "accept:frag-fault": "npm run build && node dist/src/cli/stagecue-cli.js verify-splits fixtures/frag-fault-isolation.scstream --max-pending 4096",
+    "accept:frag-quota": "npm run build && node dist/src/cli/stagecue-cli.js verify-splits fixtures/frag-quota-compete.scstream --max-pending 1100 --channel-pending 1000000",
+    "test:frag": "npm run build && node --test dist/tests/fragment-channels.test.js"
   },
   "devDependencies": {
     "@types/node": "20.17.10",

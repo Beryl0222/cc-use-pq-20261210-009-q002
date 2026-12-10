@@ -1,0 +1,13 @@
+<!-- 多部门联合答疑：frag 交错分片与通道级隔离/配额核验样本（全部编号虚构） -->
+<segment id="seg-frag-collab" title="多部门联合答疑分片协同" topic="joint_duty" phase="qa"/>
+<cue id="cue-joint-1" schema="v2" role="host" dept="front_desk" mode="public_general" turn="1" ts="19:30:00.000">
+各位观众晚上好，这里是多部门联合答疑现场。医保、税务、公积金三条后台专线的转介单将以 &lt;frag&gt; 分片帧方式穿插送达，同一通道的分片按 seq 拼接还原。
+<redact kind="phone" mask="[热线号码已屏蔽]">0571-88889999</redact> 请大家以公屏口径为准。
+<frag channel="medical" seq="1"><tool_event name="handoff_ticket" schema="v2" id="evt-med-collab" cue="cue-joint-1">{"ticketId":"TKT-MED-COLLAB-01","targetDepartment":"medical_benefit_desk","issueSummary":"跨统筹区医保中断后等待期�</frag>
+主持人穿插：医保分片正在拼接，税务与公积金专线同步在线，前台口播不受分片状态影响。
+<frag channel="tax" seq="1"><tool_event name="handoff_ticket" schema="v2" id="evt-tax-collab">{"ticketId":"TKT-TAX-COLLAB-01","targetDepartment":"tax_service_desk","issueSummary":"个税专项附加扣除复核</frag><frag channel="medical" seq="2">��定</frag><frag channel="housing" seq="1"><tool_event name="followup_plan" schema="v2" id="evt-hf-collab" cue="cue-joint-1">{"planId":"PLN-HF-COLLAB-01","ticketId":"TKT-MED-COLLAB-01","checklist":["核对异地购房提取材料","衔接�</frag><frag channel="tax" seq="2">，\u4f</frag>
+主持人继续：各部门分片之间夹着的口播正文与其他通道帧都必须独立解析、互不串扰。
+<frag channel="medical" seq="3">，字符串内字面量 </tool_</frag><frag channel="tax" seq="3">bf\u6c11服务跨片拼接","slaHours":12,"contactChannel":"callback_window","requiresMaterialCheck":false}</tool_event></frag><frag channel="medical" seq="4">event> 不应闭合外层，关键字核的三字节被拆到不同帧","slaHours":24,"contactChannel":"private_inbox","requiresMaterialCheck":true}</tool_event></frag><frag channel="housing" seq="2">��积金台账","下播后反馈办理路径"],"deadlineHours":48,"ownerDept":"housing_fund_desk"}</tool_event></frag>
+三条专线的转介单与回访计划均已跨分片拼合完成，主持人收口。
+</cue>
+<stamp cue="cue-joint-1" schema="v2" reviewer="joint_duty_auditor" verdict="approved" ts="19:42:10.000" note="交错分片拼合与通道隔离核验通过"/>

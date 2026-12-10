@@ -25,6 +25,20 @@ export class Utf8ByteCursor {
     return { chars, diagnostics };
   }
 
+  /**
+   * 以显式物理字节偏移喂入一个属于前台主轴的字节。
+   * 去复用 <frag> 帧区间后，前台解码流在逻辑上连续但物理偏移存在跳跃，
+   * 因此每个字节都携带其在原始物理流中的下标，保证字符区间与诊断区间精确。
+   * 多字节序列待决期间 nextByteOffset 仍指向首字节物理偏移，不会被续字节覆盖。
+   */
+  public feedByteAt(byte: number, physicalOffset: number): Utf8StepOutcome {
+    if (this.pendingBytes.length === 0) this.nextByteOffset = physicalOffset;
+    const chars: DecodedCharSpan[] = [];
+    const diagnostics: StreamDiagnostic[] = [];
+    this.consumeSingleByte(byte & 0xff, chars, diagnostics);
+    return { chars, diagnostics };
+  }
+
   public feedChunk(chunk: Uint8Array): Utf8StepOutcome {
     const chars: DecodedCharSpan[] = [];
     const diagnostics: StreamDiagnostic[] = [];

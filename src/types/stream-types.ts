@@ -18,7 +18,10 @@ export type DiagnosticCode =
   | 'CONTRACT_UNKNOWN_TAG' | 'CONTRACT_INVALID_ATTRIBUTE'
   | 'CONTRACT_INVALID_TOOL_PAYLOAD' | 'CONTRACT_PUBLIC_REFERRAL_LEAK'
   | 'TIMELINE_NESTED_CUE' | 'TIMELINE_UNMATCHED_CLOSE' | 'TIMELINE_TURN_OUT_OF_ORDER'
-  | 'TIMELINE_UNKNOWN_TICKET_REF' | 'TIMELINE_UNKNOWN_CUE_STAMP' | 'TIMELINE_UNCLOSED_SCOPE_AT_EOF';
+  | 'TIMELINE_UNKNOWN_TICKET_REF' | 'TIMELINE_UNKNOWN_CUE_STAMP' | 'TIMELINE_UNCLOSED_SCOPE_AT_EOF'
+  | 'FRAG_HEADER_INVALID' | 'FRAG_SEQ_GAP' | 'FRAG_SEQ_DUPLICATE'
+  | 'FRAG_FRAME_UNCLOSED' | 'FRAG_CHANNEL_PENDING_LIMIT' | 'FRAG_GLOBAL_PENDING_EVICTION'
+  | 'FRAG_CHANNEL_RESYNC';
 
 export interface ByteSpan {
   readonly startByteOffset: number;
@@ -29,8 +32,9 @@ export interface StreamDiagnostic extends ByteSpan {
   readonly code: DiagnosticCode;
   readonly severity: DiagnosticSeverity;
   readonly message: string;
-  readonly layer: 'utf8' | 'lexer' | 'json' | 'contract' | 'timeline';
+  readonly layer: 'utf8' | 'lexer' | 'json' | 'contract' | 'timeline' | 'fragment';
   readonly contextCueId?: string;
+  readonly contextChannel?: string;
 }
 
 export interface DecodedCharSpan {
@@ -120,7 +124,7 @@ export type StreamEventPayload =
   | { readonly type: 'narrative_text'; readonly cueId?: string; readonly segmentId?: string; readonly publicText: string; readonly isVerbatimRaw: boolean; readonly redacted: boolean; readonly redactionKind?: RedactionKind; readonly originalByteLength: number }
   | { readonly type: 'redaction_opened'; readonly cueId?: string; readonly redaction: RedactionOpenRecord }
   | { readonly type: 'redaction_closed'; readonly cueId?: string; readonly kind: RedactionKind; readonly maskedByteLength: number }
-  | { readonly type: 'tool_data'; readonly activeCueId?: string; readonly tool: NormalizedToolPayload }
+  | { readonly type: 'tool_data'; readonly activeCueId?: string; readonly channelId?: string; readonly tool: NormalizedToolPayload }
   | { readonly type: 'review_stamped'; readonly stamp: ReviewStampRecord; readonly matchedCue: boolean; readonly matchedTicket: boolean }
   | { readonly type: 'sync_resumed'; readonly discardedByteLength: number; readonly reason: 'explicit_barrier' | 'fault_recovery' };
 
@@ -134,7 +138,33 @@ export interface ReplayIndexEntry extends ByteSpan {
   readonly eventSeq: number;
   readonly eventType: StreamEventPayload['type'];
   readonly cueId?: string;
+  readonly channelId?: string;
   readonly stateDigest: string;
+}
+
+export type FragmentChannelState = 'active' | 'isolated';
+
+export interface FragmentChannelSummary {
+  readonly channelId: string;
+  readonly state: FragmentChannelState;
+  /** 该通道最后一个被接纳分片的 seq（重同步后会重新基线化） */
+  readonly lastSeq: number | null;
+  /** 被接纳并参与拼接的 frag 帧数 */
+  readonly acceptedFrameCount: number;
+  /** 该通道拼合完成并归一化成功的工具事件数 */
+  readonly toolEventCount: number;
+  /** 该通道产出的工具事件 id（按完成顺序） */
+  readonly emittedToolIds: readonly string[];
+  /** 该通道驻留待定字节的峰值 */
+  readonly peakPendingBytes: number;
+  /** 通道被隔离的次数（含全局配额竞争熔断） */
+  readonly isolationCount: number;
+  /** 最近一次隔离触发的诊断码 */
+  readonly isolationCode?: DiagnosticCode;
+  /** 最近一次隔离诊断的物理字节区间 */
+  readonly isolationSpan?: ByteSpan;
+  /** 通过 resync="true" 或通道内 @@CUE-SYNC@@ 恢复的次数 */
+  readonly recoveryCount: number;
 }
 
 export interface CueLedgerSummary {
@@ -161,18 +191,23 @@ export interface SessionSummary {
   readonly finalStateDigest: string;
   readonly cues: readonly CueLedgerSummary[];
   readonly replayIndex: readonly ReplayIndexEntry[];
+  /** 后台 <frag> 逻辑通道的隔离/拼接账本（无 frag 帧时为空数组） */
+  readonly channels?: readonly FragmentChannelSummary[];
 }
 
 export interface StreamProcessorConfig {
   readonly maxPendingBytes: number;
   readonly maxJsonDepth: number;
   readonly strictEntityCheck: boolean;
+  /** 单个后台通道在途待定字节配额，超过即对该通道执行隔离（缺省取 DEFAULT_PROCESSOR_CONFIG） */
+  readonly maxChannelPendingBytes?: number;
 }
 
 export const DEFAULT_PROCESSOR_CONFIG: StreamProcessorConfig = {
   maxPendingBytes: 4096,
   maxJsonDepth: 24,
   strictEntityCheck: true,
+  maxChannelPendingBytes: 8192,
 };
 
 export interface StepPushResult {
@@ -199,5 +234,7 @@ export interface ProcessorCheckpointEnvelope {
   readonly lexerState: Record<string, unknown>;
   readonly jsonState: Record<string, unknown>;
   readonly timelineState: Record<string, unknown>;
+  /** <frag> 帧扫描器与全部后台通道的跨层状态快照 */
+  readonly fragmentState: Record<string, unknown>;
   readonly checksum: string;
 }
